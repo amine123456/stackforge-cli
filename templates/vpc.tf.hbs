@@ -1,0 +1,112 @@
+# public subnets for the ALB, private ones for the ECS tasks.
+# NAT gateway is optional (enableNatGateway={{enableNatGateway}} here) - it's what
+# lets the private subnets reach the internet without being reachable from it
+
+data "aws_availability_zones" "available" {
+  state = "available"
+}
+
+resource "aws_vpc" "main" {
+  cidr_block           = "{{vpcCidr}}"
+  enable_dns_support   = true
+  enable_dns_hostnames = true
+
+  tags = {
+    Name = "{{project}}-{{environment}}-vpc"
+  }
+}
+
+resource "aws_internet_gateway" "main" {
+  vpc_id = aws_vpc.main.id
+
+  tags = {
+    Name = "{{project}}-{{environment}}-igw"
+  }
+}
+
+{{#each azIndexes}}
+resource "aws_subnet" "public_{{this}}" {
+  vpc_id                  = aws_vpc.main.id
+  cidr_block              = cidrsubnet(aws_vpc.main.cidr_block, 4, {{this}})
+  availability_zone       = data.aws_availability_zones.available.names[{{this}}]
+  map_public_ip_on_launch = true
+
+  tags = {
+    Name = "{{../project}}-{{../environment}}-public-{{this}}"
+    Tier = "public"
+  }
+}
+
+resource "aws_subnet" "private_{{this}}" {
+  vpc_id            = aws_vpc.main.id
+  cidr_block        = cidrsubnet(aws_vpc.main.cidr_block, 4, {{this}} + 8)
+  availability_zone = data.aws_availability_zones.available.names[{{this}}]
+
+  tags = {
+    Name = "{{../project}}-{{../environment}}-private-{{this}}"
+    Tier = "private"
+  }
+}
+
+{{/each}}
+resource "aws_route_table" "public" {
+  vpc_id = aws_vpc.main.id
+
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.main.id
+  }
+
+  tags = {
+    Name = "{{project}}-{{environment}}-public-rt"
+  }
+}
+
+{{#each azIndexes}}
+resource "aws_route_table_association" "public_{{this}}" {
+  subnet_id      = aws_subnet.public_{{this}}.id
+  route_table_id = aws_route_table.public.id
+}
+
+{{/each}}
+{{#if enableNatGateway}}
+resource "aws_eip" "nat" {
+  domain = "vpc"
+
+  tags = {
+    Name = "{{project}}-{{environment}}-nat-eip"
+  }
+}
+
+resource "aws_nat_gateway" "main" {
+  allocation_id = aws_eip.nat.id
+  subnet_id     = aws_subnet.public_0.id
+
+  tags = {
+    Name = "{{project}}-{{environment}}-nat"
+  }
+
+  depends_on = [aws_internet_gateway.main]
+}
+
+resource "aws_route_table" "private" {
+  vpc_id = aws_vpc.main.id
+
+  route {
+    cidr_block     = "0.0.0.0/0"
+    nat_gateway_id = aws_nat_gateway.main.id
+  }
+
+  tags = {
+    Name = "{{project}}-{{environment}}-private-rt"
+  }
+}
+
+{{#each azIndexes}}
+resource "aws_route_table_association" "private_{{this}}" {
+  subnet_id      = aws_subnet.private_{{this}}.id
+  route_table_id = aws_route_table.private.id
+}
+
+{{/each}}
+{{/if}}

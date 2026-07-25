@@ -1,0 +1,37 @@
+terraform {
+  required_version = ">= 1.5.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+{{#if isS3Backend}}
+
+  backend "s3" {
+    bucket         = "{{backendBucket}}"
+    key            = "{{project}}/{{environment}}/terraform.tfstate"
+    region         = "{{awsRegion}}"
+{{#if dynamoTable}}
+    dynamodb_table = "{{dynamoTable}}"
+{{/if}}
+    encrypt        = true
+  }
+{{/if}}
+}
+
+provider "aws" {
+  region = "{{awsRegion}}"
+
+  default_tags {
+    tags = {
+      Project     = "{{project}}"
+      Environment = "{{environment}}"
+      ManagedBy   = "stackforge"
+{{#each tags}}
+      "{{@key}}" = "{{this}}"
+{{/each}}
+    }
+  }
+}
