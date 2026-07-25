@@ -1,0 +1,56 @@
+{
+  "name": "stackforge-cli",
+  "version": "0.1.0",
+  "description": "Typed CLI that generates production-grade Terraform AWS stacks (VPC, ECR, ECS) for staging and production environments from a single typed config.",
+  "type": "module",
+  "bin": {
+    "stackforge": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx src/cli.ts",
+    "lint": "eslint src --ext .ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "terraform",
+    "aws",
+    "iac",
+    "cli",
+    "devops",
+    "infrastructure-as-code",
+    "ecs",
+    "vpc",
+    "ecr"
+  ],
+  "license": "MIT",
+  "author": "Mohamed Amine Dahmani",
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "dist",
+    "templates"
+  ],
+  "dependencies": {
+    "commander": "^12.1.0",
+    "zod": "^3.23.8",
+    "handlebars": "^4.7.8",
+    "chalk": "^5.3.0",
+    "prompts": "^2.4.2"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.10",
+    "@types/prompts": "^2.4.9",
+    "typescript": "^5.5.4",
+    "tsx": "^4.16.2",
+    "vitest": "^2.0.4",
+    "eslint": "^8.57.0",
+    "@typescript-eslint/parser": "^7.16.1",
+    "@typescript-eslint/eslint-plugin": "^7.16.1"
+  }
+}
