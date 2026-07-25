@@ -1,0 +1,17 @@
+output "alb_dns_name" {
+  description = "Public DNS name of the load balancer"
+  value       = aws_lb.main.dns_name
+}
+
+output "vpc_id" {
+  description = "ID of the VPC created for this environment"
+  value       = aws_vpc.main.id
+}
+
+{{#each services}}
+output "{{this.name}}_ecr_repository_url" {
+  description = "ECR repository URL for {{this.name}}"
+  value       = aws_ecr_repository.{{this.name}}.repository_url
+}
+
+{{/each}}

@@ -1,0 +1,190 @@
+# Fargate cluster, one ECS service per app, all behind a shared ALB
+# that routes by path prefix (/service-name/*)
+
+resource "aws_ecs_cluster" "main" {
+  name = "{{project}}-{{environment}}"
+
+  setting {
+    name  = "containerInsights"
+    value = "enabled"
+  }
+}
+
+resource "aws_security_group" "alb" {
+  name_prefix = "{{project}}-{{environment}}-alb-"
+  vpc_id      = aws_vpc.main.id
+
+  ingress {
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_security_group" "ecs_tasks" {
+  name_prefix = "{{project}}-{{environment}}-ecs-"
+  vpc_id      = aws_vpc.main.id
+
+  {{#each services}}
+  ingress {
+    from_port       = {{this.containerPort}}
+    to_port         = {{this.containerPort}}
+    protocol        = "tcp"
+    security_groups = [aws_security_group.alb.id]
+  }
+
+  {{/each}}
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_lb" "main" {
+  name               = "{{project}}-{{environment}}"
+  internal           = false
+  load_balancer_type = "application"
+  security_groups    = [aws_security_group.alb.id]
+  subnets            = [{{#each azIndexes}}aws_subnet.public_{{this}}.id{{#unless @last}}, {{/unless}}{{/each}}]
+}
+
+resource "aws_lb_listener" "http" {
+  load_balancer_arn = aws_lb.main.arn
+  port              = 80
+  protocol          = "HTTP"
+
+  default_action {
+    type = "fixed-response"
+
+    fixed_response {
+      content_type = "text/plain"
+      message_body = "not found"
+      status_code  = "404"
+    }
+  }
+}
+
+resource "aws_iam_role" "ecs_execution" {
+  name = "{{project}}-{{environment}}-ecs-execution"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Action    = "sts:AssumeRole"
+      Effect    = "Allow"
+      Principal = { Service = "ecs-tasks.amazonaws.com" }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_execution" {
+  role       = aws_iam_role.ecs_execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+{{#each services}}
+resource "aws_cloudwatch_log_group" "{{this.name}}" {
+  name              = "/ecs/{{../project}}-{{../environment}}-{{this.name}}"
+  retention_in_days = 14
+}
+
+resource "aws_ecs_task_definition" "{{this.name}}" {
+  family                   = "{{../project}}-{{../environment}}-{{this.name}}"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = "{{../ecsCpu}}"
+  memory                   = "{{../ecsMemory}}"
+  execution_role_arn       = aws_iam_role.ecs_execution.arn
+
+  container_definitions = jsonencode([
+    {
+      name      = "{{this.name}}"
+      image     = "${aws_ecr_repository.{{this.name}}.repository_url}:latest"
+      essential = true
+      portMappings = [
+        { containerPort = {{this.containerPort}}, protocol = "tcp" }
+      ]
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          "awslogs-group"         = aws_cloudwatch_log_group.{{this.name}}.name
+          "awslogs-region"        = "{{../awsRegion}}"
+          "awslogs-stream-prefix" = "{{this.name}}"
+        }
+      }
+    }
+  ])
+}
+
+resource "aws_lb_target_group" "{{this.name}}" {
+  name        = "{{../project}}-{{../environment}}-{{this.name}}"
+  port        = {{this.containerPort}}
+  protocol    = "HTTP"
+  vpc_id      = aws_vpc.main.id
+  target_type = "ip"
+
+  health_check {
+    path                = "{{this.healthCheckPath}}"
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+    interval            = 30
+    timeout             = 5
+  }
+}
+
+resource "aws_lb_listener_rule" "{{this.name}}" {
+  listener_arn = aws_lb_listener.http.arn
+  priority     = {{this.priority}}
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.{{this.name}}.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/{{this.name}}/*"]
+    }
+  }
+}
+
+resource "aws_ecs_service" "{{this.name}}" {
+  name            = "{{this.name}}"
+  cluster         = aws_ecs_cluster.main.id
+  task_definition = aws_ecs_task_definition.{{this.name}}.arn
+  desired_count   = {{../ecsDesiredCount}}
+  launch_type     = "FARGATE"
+
+  network_configuration {
+    subnets          = [{{#each ../azIndexes}}aws_subnet.private_{{this}}.id{{#unless @last}}, {{/unless}}{{/each}}]
+    security_groups  = [aws_security_group.ecs_tasks.id]
+    assign_public_ip = false
+  }
+
+  load_balancer {
+    target_group_arn = aws_lb_target_group.{{this.name}}.arn
+    container_name    = "{{this.name}}"
+    container_port    = {{this.containerPort}}
+  }
+
+  depends_on = [aws_lb_listener.http]
+}
+
+{{/each}}
